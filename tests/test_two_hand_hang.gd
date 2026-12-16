@@ -1,0 +1,166 @@
+
+extends SceneTree
+
+const ForceSolver = preload("res://solver/force_solver.gd")
+
+var failures := 0
+
+const BODY_MASS := 70.0
+const GRAVITY := 9.81
+const BODYWEIGHT := BODY_MASS * GRAVITY
+const TOLERANCE := 0.02
+
+func _init() -> void:
+	test_two_hand_hang()
+	test_hips_out_loading()
+	print("Two-hand hang failures: ", failures)
+	quit(1 if failures > 0 else 0)
+
+
+func test_two_hand_hang() -> void:
+	# Centre of mass at the origin.
+	var centre_of_mass := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# Two identical holds, symmetrically positioned overhead.
+	var holds: Array = [
+		PackedFloat64Array([-0.3, 1.0, 0.0]),
+		PackedFloat64Array([0.3, 1.0, 0.0])
+	]
+
+	# Godot uses Y as the vertical axis.
+	var wanted_force := PackedFloat64Array([
+		0.0,
+		BODYWEIGHT,
+		0.0
+	])
+
+	var wanted_torque := PackedFloat64Array([
+		0.0,
+		0.0,
+		0.0
+	])
+
+	# Run the actual solver.
+	var result := ForceSolver.solve(
+		holds,
+		centre_of_mass,
+		wanted_force,
+		wanted_torque,
+		2000,
+		0.0
+	)
+
+	var forces: Array = result["limb_forces"]
+
+	if forces.size() != 2:
+		failures += 1
+		printerr("FAIL: Expected two limb forces")
+		return
+
+	var left_force: PackedFloat64Array = forces[0]
+	var right_force: PackedFloat64Array = forces[1]
+
+	# Each hand should support approximately half the bodyweight.
+	check(
+		"Left hand supports half bodyweight",
+		left_force[1],
+		BODYWEIGHT * 0.5,
+		BODYWEIGHT * TOLERANCE
+	)
+
+	check(
+		"Right hand supports half bodyweight",
+		right_force[1],
+		BODYWEIGHT * 0.5,
+		BODYWEIGHT * TOLERANCE
+	)
+
+	# Check the remaining force error.
+	var leftover_force: PackedFloat64Array = result["leftover_force"]
+	var force_error := vector_length(leftover_force)
+
+	check(
+		"Remaining force error below 0.01% bodyweight",
+		force_error,
+		0.0,
+		BODYWEIGHT * 0.0001
+	)
+
+	# Check the remaining torque error.
+	var leftover_torque: PackedFloat64Array = result["leftover_torque"]
+	var torque_error := vector_length(leftover_torque)
+
+	check(
+		"Remaining torque error below 2% bodyweight equivalent",
+		torque_error,
+		0.0,
+		BODYWEIGHT * 0.3 * TOLERANCE
+	)
+
+func test_hips_out_loading() -> void:
+	var centre_of_mass := PackedFloat64Array([0.2, 0.0, 0.0])
+	var holds: Array = [
+		PackedFloat64Array([-0.3, 1.0, 0.0]),
+		PackedFloat64Array([0.3, 1.0, 0.0])
+	]
+	var wanted_force := PackedFloat64Array([0.0, BODYWEIGHT, 0.0])
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var result := ForceSolver.solve(
+		holds, centre_of_mass, wanted_force, wanted_torque, 10000, 0.0
+	)
+
+	var forces: Array = result["limb_forces"]
+	if forces.size() != 2:
+		failures += 1
+		printerr("FAIL: Expected two limb forces in hips-out test")
+		return
+
+	var left_force: PackedFloat64Array = forces[0]
+	var right_force: PackedFloat64Array = forces[1]
+
+	if right_force[1] > left_force[1]:
+		print("PASS: Right hand carries more load with hips shifted right")
+	else:
+		failures += 1
+		printerr(
+            "FAIL: Expected right hand to carry more load. Left: %f, Right: %f"
+			% [left_force[1], right_force[1]]
+		)
+
+	var leftover_force: PackedFloat64Array = result["leftover_force"]
+	var force_error := vector_length(leftover_force)
+	check(
+		"Hips-out remaining force error below 0.01% bodyweight",
+		force_error, 0.0, BODYWEIGHT * 0.0001
+	)
+
+	var leftover_torque: PackedFloat64Array = result["leftover_torque"]
+	var torque_error := vector_length(leftover_torque)
+	check(
+		"Hips-out remaining torque error below 2% bodyweight equivalent",
+		torque_error, 0.0, BODYWEIGHT * 0.3 * TOLERANCE
+	)
+
+func vector_length(v: PackedFloat64Array) -> float:
+	return sqrt(
+		v[0] * v[0] +
+		v[1] * v[1] +
+		v[2] * v[2]
+	)
+
+
+func check(
+	label: String,
+	got: float,
+	want: float,
+	tol: float = 0.0001
+) -> void:
+	if absf(got - want) > tol:
+		failures += 1
+		printerr(
+			"FAIL %s: got %f, want %f (tolerance %f)" %
+			[label, got, want, tol]
+		)
+	else:
+		print("PASS: ", label)
