@@ -22,6 +22,7 @@ var holds := [
 
 var limb_forces: Array = []
 var leftover_force := PackedFloat64Array([0.0, 0.0, 0.0])
+var leftover_torque := PackedFloat64Array([0.0, 0.0, 0.0])
 
 var dragging := ""
 var dragging_hold := -1
@@ -56,6 +57,7 @@ func _update_solver() -> void:
 
 	limb_forces = result["limb_forces"]
 	leftover_force = result["leftover_force"]
+	leftover_torque = result["leftover_torque"]
 
 
 func _draw() -> void:
@@ -310,6 +312,7 @@ func _draw_arrow(start: Vector2, end: Vector2) -> void:
 	)
 
 
+
 func _draw_information() -> void:
 	var force_error := sqrt(
 		leftover_force[0] * leftover_force[0] +
@@ -317,11 +320,25 @@ func _draw_information() -> void:
 		leftover_force[2] * leftover_force[2]
 	)
 
+	var torque_error := sqrt(
+		leftover_torque[0] * leftover_torque[0] +
+		leftover_torque[1] * leftover_torque[1] +
+		leftover_torque[2] * leftover_torque[2]
+	)
+
+	var torque_equivalent_force := torque_error / 0.3
+	var torque_error_percent := (
+		torque_equivalent_force / BODYWEIGHT
+	) * 100.0
+
 	var lines := [
 		"PHASE 2 - 3D FORCE VISUALISER",
 		"Body mass: %.1f kg" % BODY_MASS,
 		"Bodyweight: %.1f N" % BODYWEIGHT,
+		"Pelvis height (Y): %.3f m" % centre_of_mass.y,
 		"Remaining force error: %.4f N" % force_error,
+		"Remaining torque error: %.4f Nm" % torque_error,
+		"Torque error equivalent: %.4f%% bodyweight" % torque_error_percent,
 		"",
 		"Drag pelvis or holds in either view.",
 		"Front view changes X. Side view changes Z.",

@@ -1,7 +1,6 @@
+[gd_scene format=3 uid="uid://bbk135tjjan25"]
 
-[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" uid="uid://buoxui004ald4" path="res://scripts/solver_visualizer.gd" id="1"]
 
-[ext_resource type="Script" path="res://scripts/solver_visualizer.gd" id="1"]
-
-[node name="SolverVisualizer" type="Node2D"]
+[node name="SolverVisualizer" type="Node2D" unique_id=1641358447]
 script = ExtResource("1")
