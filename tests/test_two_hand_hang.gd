@@ -13,6 +13,7 @@ const TOLERANCE := 0.02
 func _init() -> void:
 	test_two_hand_hang()
 	test_hips_out_loading()
+	test_constrained_hips_out_loading()
 	test_three_point_support()
 	test_hold_direction_cone()
 	test_hold_strength_limit()
@@ -145,6 +146,97 @@ func test_hips_out_loading() -> void:
 		"Hips-out remaining torque error below 2% bodyweight equivalent",
 		torque_error, 0.0, BODYWEIGHT * 0.3 * TOLERANCE
 	)
+
+
+func test_constrained_hips_out_loading() -> void:
+	# Move the centre of mass 20 cm to the right.
+	var centre_of_mass := PackedFloat64Array([0.2, 0.0, 0.0])
+
+	# Two overhead jug holds.
+	var holds: Array = [
+		PackedFloat64Array([-0.3, 1.0, 0.0]),
+		PackedFloat64Array([0.3, 1.0, 0.0])
+	]
+
+	var wanted_force := PackedFloat64Array([
+		0.0,
+		BODYWEIGHT,
+		0.0
+	])
+
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# Both hands can pull within 60 degrees of upward.
+	var hold_directions: Array = [
+		PackedFloat64Array([0.0, 1.0, 0.0]),
+		PackedFloat64Array([0.0, 1.0, 0.0])
+	]
+
+	# Match the increased visualiser strength limits.
+	var max_strengths: Array = [600.0, 600.0]
+
+	var result := ForceSolver.solve(
+		holds,
+		centre_of_mass,
+		wanted_force,
+		wanted_torque,
+		10000,
+		0.0,
+		hold_directions,
+		max_strengths,
+		60.0
+	)
+
+	var forces: Array = result["limb_forces"]
+
+	if forces.size() != 2:
+		failures += 1
+		printerr("FAIL: Expected two constrained hand forces")
+		return
+
+	var left_force: PackedFloat64Array = forces[0]
+	var right_force: PackedFloat64Array = forces[1]
+
+	# Moving the pelvis right should make the right hand carry more.
+	if right_force[1] > left_force[1]:
+		print("PASS: Constrained right hand carries more load with hips right")
+	else:
+		failures += 1
+		printerr(
+			"FAIL: Constrained load did not shift right. Left: %f, Right: %f"
+			% [left_force[1], right_force[1]]
+		)
+
+	check(
+		"Constrained left hand stays below 600 N",
+		sqrt(left_force[0] * left_force[0] + left_force[1] * left_force[1] + left_force[2] * left_force[2]),
+		0.0,
+		600.0
+	)
+
+	check(
+		"Constrained right hand stays below 600 N",
+		sqrt(right_force[0] * right_force[0] + right_force[1] * right_force[1] + right_force[2] * right_force[2]),
+		0.0,
+		600.0
+	)
+
+	var leftover_force: PackedFloat64Array = result["leftover_force"]
+	check(
+		"Constrained hips-out force error below 0.01% bodyweight",
+		vector_length(leftover_force),
+		0.0,
+		BODYWEIGHT * 0.0001
+	)
+
+	var leftover_torque: PackedFloat64Array = result["leftover_torque"]
+	check(
+		"Constrained hips-out torque error below 2% bodyweight equivalent",
+		vector_length(leftover_torque),
+		0.0,
+		BODYWEIGHT * 0.3 * TOLERANCE
+	)
+
 
 func test_three_point_support() -> void:
 	var centre_of_mass := PackedFloat64Array([0.0, 0.0, 0.0])
