@@ -20,6 +20,17 @@ var holds := [
 	Vector3(0.0, -0.55, 0.0)
 ]
 
+# Maximum force each contact can support, in Newtons.
+var hold_max_strengths := [300.0, 300.0, 300.0]
+
+# Temporary jug-like support directions.
+# All three contacts initially support within a cone around upward.
+var hold_directions := [
+	PackedFloat64Array([0.0, 1.0, 0.0]),
+	PackedFloat64Array([0.0, 1.0, 0.0]),
+	PackedFloat64Array([0.0, 1.0, 0.0])
+]
+
 var limb_forces: Array = []
 var leftover_force := PackedFloat64Array([0.0, 0.0, 0.0])
 var leftover_torque := PackedFloat64Array([0.0, 0.0, 0.0])
@@ -52,7 +63,10 @@ func _update_solver() -> void:
 		PackedFloat64Array([0.0, BODYWEIGHT, 0.0]),
 		PackedFloat64Array([0.0, 0.0, 0.0]),
 		2000,
-		0.0
+		0.0,
+		hold_directions,
+		hold_max_strengths,
+		60.0
 	)
 
 	limb_forces = result["limb_forces"]
@@ -241,19 +255,43 @@ func _draw_holds(side_view: bool) -> void:
 	for i in range(holds.size()):
 		var position := _screen(holds[i], side_view)
 
-		draw_circle(position, 13.0, Color(0.95, 0.55, 0.18))
+		var force_size := 0.0
+		if i < limb_forces.size():
+			var force: PackedFloat64Array = limb_forces[i]
+			force_size = sqrt(
+				force[0] * force[0] +
+				force[1] * force[1] +
+				force[2] * force[2]
+			)
+
+		var limit: float = hold_max_strengths[i]
+		var load_ratio := force_size / limit if limit > 0.0 else 0.0
+
+		var hold_colour := Color(0.25, 0.85, 0.45)
+
+		if load_ratio >= 0.999:
+			hold_colour = Color(1.0, 0.2, 0.15)
+		elif load_ratio >= 0.9:
+			hold_colour = Color(1.0, 0.75, 0.15)
+
+		draw_circle(position, 13.0, hold_colour)
 		draw_circle(position, 6.0, Color(0.20, 0.16, 0.12))
+
+		var label := "%s  %.0f / %.0f N" % [
+			names[i],
+			force_size,
+			limit
+		]
 
 		draw_string(
 			ThemeDB.fallback_font,
 			position + Vector2(18.0, 5.0),
-			names[i],
+			label,
 			HORIZONTAL_ALIGNMENT_LEFT,
 			-1,
 			12,
 			Color.WHITE
 		)
-
 
 func _draw_force_arrows(side_view: bool) -> void:
 	for i in range(limb_forces.size()):

@@ -14,6 +14,8 @@ func _init() -> void:
 	test_two_hand_hang()
 	test_hips_out_loading()
 	test_three_point_support()
+	test_hold_direction_cone()
+	test_hold_strength_limit()
 	print("Two-hand hang failures: ", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -238,3 +240,108 @@ func check(
 		)
 	else:
 		print("PASS: ", label)
+
+
+func test_hold_direction_cone() -> void:
+	var centre := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var holds: Array = [
+		PackedFloat64Array([0.0, 0.0, 0.0])
+	]
+
+	var directions: Array = [
+		PackedFloat64Array([0.0, 1.0, 0.0])
+	]
+
+	# Request a force that points outside the allowed 30-degree cone.
+	var wanted_force := PackedFloat64Array([
+		500.0,
+		600.0,
+		0.0
+	])
+
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var result := ForceSolver.solve(
+		holds,
+		centre,
+		wanted_force,
+		wanted_torque,
+		2000,
+		0.0,
+		directions,
+		[],
+		30.0
+	)
+
+	var forces: Array = result["limb_forces"]
+	var force: PackedFloat64Array = forces[0]
+
+	var magnitude := vector_length(force)
+
+	if magnitude < 0.0001:
+		failures += 1
+		printerr("FAIL: Direction-cone test produced zero force")
+		return
+
+	var cosine := clampf(force[1] / magnitude, -1.0, 1.0)
+	var angle := rad_to_deg(acos(cosine))
+
+	if angle <= 30.1:
+		print("PASS: Hold force stays inside allowed direction cone")
+	else:
+		failures += 1
+		printerr(
+			"FAIL: Hold force outside direction cone. Angle: %f degrees"
+			% angle
+		)
+		
+func test_hold_strength_limit() -> void:
+	var centre_of_mass := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# One hold directly above the centre of mass.
+	var holds: Array = [
+		PackedFloat64Array([0.0, 0.0, 0.0])
+	]
+
+	# The climber needs 500 N of upward support.
+	var wanted_force := PackedFloat64Array([0.0, 500.0, 0.0])
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var hold_directions: Array = [
+		PackedFloat64Array([0.0, 1.0, 0.0])
+	]
+
+	# This hold can support at most 200 N.
+	var max_strengths: Array = [200.0]
+
+	var result := ForceSolver.solve(
+		holds,
+		centre_of_mass,
+		wanted_force,
+		wanted_torque,
+		2000,
+		0.0,
+		hold_directions,
+		max_strengths,
+		60.0
+	)
+
+	var forces: Array = result["limb_forces"]
+	var hold_force: PackedFloat64Array = forces[0]
+
+	check(
+		"Hold force does not exceed its 200 N strength limit",
+		hold_force[1],
+		200.0,
+		0.1
+	)
+
+	var leftover_force: PackedFloat64Array = result["leftover_force"]
+
+	check(
+		"Strength limit leaves approximately 300 N unsupported",
+		leftover_force[1],
+		-300.0,
+		0.1
+	)
