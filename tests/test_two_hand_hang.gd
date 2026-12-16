@@ -13,6 +13,7 @@ const TOLERANCE := 0.02
 func _init() -> void:
 	test_two_hand_hang()
 	test_hips_out_loading()
+	test_three_point_support()
 	print("Two-hand hang failures: ", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -140,6 +141,79 @@ func test_hips_out_loading() -> void:
 	check(
 		"Hips-out remaining torque error below 2% bodyweight equivalent",
 		torque_error, 0.0, BODYWEIGHT * 0.3 * TOLERANCE
+	)
+
+func test_three_point_support() -> void:
+	var centre_of_mass := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# Two overhead handholds and one centred foothold.
+	var holds: Array = [
+		PackedFloat64Array([-0.3, 1.0, 0.0]),
+		PackedFloat64Array([0.3, 1.0, 0.0]),
+		PackedFloat64Array([0.0, -0.5, 0.0])
+	]
+
+	var wanted_force := PackedFloat64Array([
+		0.0,
+		BODYWEIGHT,
+		0.0
+	])
+
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var result := ForceSolver.solve(
+		holds,
+		centre_of_mass,
+		wanted_force,
+		wanted_torque,
+		10000,
+		0.0
+	)
+
+	var forces: Array = result["limb_forces"]
+
+	if forces.size() != 3:
+		failures += 1
+		printerr("FAIL: Expected three contact forces")
+		return
+
+	var expected_load := BODYWEIGHT / 3.0
+
+	check(
+		"Left hand supports one-third bodyweight",
+		forces[0][1],
+		expected_load,
+		BODYWEIGHT * TOLERANCE
+	)
+
+	check(
+		"Right hand supports one-third bodyweight",
+		forces[1][1],
+		expected_load,
+		BODYWEIGHT * TOLERANCE
+	)
+
+	check(
+		"Foot supports one-third bodyweight",
+		forces[2][1],
+		expected_load,
+		BODYWEIGHT * TOLERANCE
+	)
+
+	var leftover_force: PackedFloat64Array = result["leftover_force"]
+	check(
+		"Three-contact force error below 0.01% bodyweight",
+		vector_length(leftover_force),
+		0.0,
+		BODYWEIGHT * 0.0001
+	)
+
+	var leftover_torque: PackedFloat64Array = result["leftover_torque"]
+	check(
+		"Three-contact torque error below 2% bodyweight equivalent",
+		vector_length(leftover_torque),
+		0.0,
+		BODYWEIGHT * 0.3 * TOLERANCE
 	)
 
 func vector_length(v: PackedFloat64Array) -> float:
