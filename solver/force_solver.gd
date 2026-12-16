@@ -4,12 +4,27 @@ class_name ForceSolver
 
 const TORQUE_SCALE := 0.3
 
-# Solve force and torque balance, optionally restricting each hold
-# to a cone of allowed force directions.
+
+# Solve force and torque balance.
 #
-# hold_directions: optional array of preferred directions.
-# max_strengths: optional maximum force for each hold. Zero = unlimited.
-# cone_angle_degrees: allowed angle around each preferred direction.
+# hold_directions:
+#   Optional preferred directions for positive holds such as jugs.
+#
+# max_strengths:
+#   Optional maximum force for each hold. Zero means unlimited.
+#
+# cone_angle_degrees:
+#   Allowed angle around each preferred direction.
+#
+# hold_surface_normals:
+#   Optional surface normals for friction-limited holds.
+#
+# friction_coefficients:
+#   Optional friction coefficient (mu) for each friction hold.
+#
+# If a hold has a surface normal, its friction constraint is used
+# instead of its preferred-direction cone.
+
 
 static func solve(
 	hold_positions: Array,
@@ -20,7 +35,9 @@ static func solve(
 	effort_weight: float = 0.0,
 	hold_directions: Array = [],
 	max_strengths: Array = [],
-	cone_angle_degrees: float = 60.0
+	cone_angle_degrees: float = 60.0,
+	hold_surface_normals: Array = [],
+	friction_coefficients: Array = []
 ) -> Dictionary:
 
 	var hold_count := hold_positions.size()
@@ -49,6 +66,7 @@ static func solve(
 		wanted_torque[2] / TORQUE_SCALE
 	])
 
+	# Build the force and torque matrix.
 	for h in range(hold_count):
 		var r := PackedFloat64Array([
 			hold_positions[h][0] - centre_of_mass[0],
@@ -58,14 +76,17 @@ static func solve(
 
 		var col := h * 3
 
+		# X force.
 		matrix[0][col] = 1.0
 		matrix[4][col] = r[2] / TORQUE_SCALE
 		matrix[5][col] = -r[1] / TORQUE_SCALE
 
+		# Y force.
 		matrix[1][col + 1] = 1.0
 		matrix[3][col + 1] = -r[2] / TORQUE_SCALE
 		matrix[5][col + 1] = r[0] / TORQUE_SCALE
 
+		# Z force.
 		matrix[2][col + 2] = 1.0
 		matrix[3][col + 2] = r[1] / TORQUE_SCALE
 		matrix[4][col + 2] = -r[0] / TORQUE_SCALE
@@ -90,6 +111,7 @@ static func solve(
 
 	var cone_angle := clampf(cone_angle_degrees, 0.0, 89.9)
 
+	# Projected gradient descent.
 	for iteration in range(iterations):
 		var residual := PackedFloat64Array()
 		residual.resize(6)
@@ -118,17 +140,8 @@ static func solve(
 		for col in range(variable_count):
 			forces[col] -= step_size * gradient[col]
 
-		# Project each hold force into its allowed direction cone.
+		# Apply the physical constraints to each hold.
 		for h in range(hold_count):
-			if h >= hold_directions.size():
-				continue
-
-			var direction: PackedFloat64Array = hold_directions[h]
-
-			var maximum_strength := 0.0
-			if h < max_strengths.size():
-				maximum_strength = float(max_strengths[h])
-
 			var col := h * 3
 
 			var current_force := PackedFloat64Array([
@@ -137,17 +150,59 @@ static func solve(
 				forces[col + 2]
 			])
 
-			var projected := _project_force_to_cone(
+			# A friction hold uses its surface normal and coefficient.
+			# Otherwise, use the preferred direction cone if supplied.
+			# Use friction constraints when a valid surface normal exists.
+			# A zero normal means this contact uses its direction cone instead.
+			var has_friction_normal := false
+
+			if h < hold_surface_normals.size():
+				var normal: PackedFloat64Array = hold_surface_normals[h]
+
+				if normal.size() == 3:
+					var normal_length := sqrt(
+						normal[0] * normal[0] +
+						normal[1] * normal[1] +
+						normal[2] * normal[2]
+					)
+					has_friction_normal = normal_length > 0.000001
+
+					if has_friction_normal:
+						var mu := 0.5
+						if h < friction_coefficients.size():
+							mu = maxf(float(friction_coefficients[h]), 0.0)
+
+						current_force = _project_force_to_friction_cone(
+							current_force,
+							normal,
+							mu
+						)
+
+			# If there is no valid friction normal, use the direction cone.
+			if not has_friction_normal and h < hold_directions.size():
+				var direction: PackedFloat64Array = hold_directions[h]
+
+				current_force = _project_force_to_cone(
+					current_force,
+					direction,
+					cone_angle
+				)
+
+			# Maximum strength applies to either type of hold.
+			var maximum_strength := 0.0
+			if h < max_strengths.size():
+				maximum_strength = maxf(float(max_strengths[h]), 0.0)
+
+			current_force = _limit_force_magnitude(
 				current_force,
-				direction,
-				maximum_strength,
-				cone_angle
+				maximum_strength
 			)
 
-			forces[col] = projected[0]
-			forces[col + 1] = projected[1]
-			forces[col + 2] = projected[2]
+			forces[col] = current_force[0]
+			forces[col + 1] = current_force[1]
+			forces[col + 2] = current_force[2]
 
+	# Convert the flat force array into one vector per hold.
 	var limb_forces: Array = []
 
 	for h in range(hold_count):
@@ -159,6 +214,7 @@ static func solve(
 			forces[col + 2]
 		]))
 
+	# Calculate the actual total force and torque.
 	var actual_force := PackedFloat64Array([0.0, 0.0, 0.0])
 	var actual_torque := PackedFloat64Array([0.0, 0.0, 0.0])
 
@@ -192,10 +248,86 @@ static func solve(
 	}
 
 
+# Project a force onto a circular friction cone.
+#
+# The normal component must be non-negative.
+# The tangential component must be no greater than mu * normal.
+static func _project_force_to_friction_cone(
+	force: PackedFloat64Array,
+	surface_normal: PackedFloat64Array,
+	friction_coefficient: float
+) -> PackedFloat64Array:
+
+	var normal_length := sqrt(
+		surface_normal[0] * surface_normal[0] +
+		surface_normal[1] * surface_normal[1] +
+		surface_normal[2] * surface_normal[2]
+	)
+
+	if normal_length < 0.000001:
+		return PackedFloat64Array([0.0, 0.0, 0.0])
+
+	var normal := PackedFloat64Array([
+		surface_normal[0] / normal_length,
+		surface_normal[1] / normal_length,
+		surface_normal[2] / normal_length
+	])
+
+	var mu := maxf(friction_coefficient, 0.0)
+
+	var axial := (
+		force[0] * normal[0] +
+		force[1] * normal[1] +
+		force[2] * normal[2]
+	)
+
+	var tangent := PackedFloat64Array([
+		force[0] - axial * normal[0],
+		force[1] - axial * normal[1],
+		force[2] - axial * normal[2]
+	])
+
+	var tangent_length := sqrt(
+		tangent[0] * tangent[0] +
+		tangent[1] * tangent[1] +
+		tangent[2] * tangent[2]
+	)
+
+	# Already inside the friction cone.
+	if axial >= 0.0 and tangent_length <= mu * axial:
+		return force
+
+	# The force points too far against the normal.
+	# Its nearest point in the cone is zero.
+	if axial + mu * tangent_length <= 0.0:
+		return PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# Project onto the nearest point on the cone boundary.
+	var projected_normal := (
+		axial + mu * tangent_length
+	) / (1.0 + mu * mu)
+
+	var projected_tangent := mu * projected_normal
+
+	var result := PackedFloat64Array([
+		normal[0] * projected_normal,
+		normal[1] * projected_normal,
+		normal[2] * projected_normal
+	])
+
+	if tangent_length > 0.000001:
+		for axis in range(3):
+			result[axis] += (
+				tangent[axis] / tangent_length
+			) * projected_tangent
+
+	return result
+
+
+# Project a force into a preferred-direction cone.
 static func _project_force_to_cone(
 	force: PackedFloat64Array,
 	direction: PackedFloat64Array,
-	maximum_strength: float,
 	cone_angle_degrees: float
 ) -> PackedFloat64Array:
 
@@ -245,7 +377,6 @@ static func _project_force_to_cone(
 	var cone_cos := cos(angle)
 	var cone_sin := sin(angle)
 
-	# If the force is outside the cone, project it to the nearest edge.
 	if axial < magnitude * cone_cos:
 		if axial <= -magnitude * cone_sin or tangent_length < 0.000001:
 			return PackedFloat64Array([0.0, 0.0, 0.0])
@@ -264,17 +395,32 @@ static func _project_force_to_cone(
 				(tangent[axis_index] / tangent_length) * cone_sin
 			)
 
-	# Apply the optional maximum strength.
-	var projected_length := sqrt(
+	return force
+
+
+# Apply a spherical maximum-force limit.
+# A maximum of zero means unlimited.
+static func _limit_force_magnitude(
+	force: PackedFloat64Array,
+	maximum_strength: float
+) -> PackedFloat64Array:
+
+	if maximum_strength <= 0.0:
+		return force
+
+	var magnitude := sqrt(
 		force[0] * force[0] +
 		force[1] * force[1] +
 		force[2] * force[2]
 	)
 
-	if maximum_strength > 0.0 and projected_length > maximum_strength:
-		var scale := maximum_strength / projected_length
+	if magnitude <= maximum_strength or magnitude < 0.000001:
+		return force
 
-		for axis_index in range(3):
-			force[axis_index] *= scale
+	var scale := maximum_strength / magnitude
 
-	return force
+	return PackedFloat64Array([
+		force[0] * scale,
+		force[1] * scale,
+		force[2] * scale
+	])

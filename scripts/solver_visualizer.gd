@@ -25,11 +25,25 @@ var hold_max_strengths := [300.0, 300.0, 300.0]
 
 # Temporary jug-like support directions.
 # All three contacts initially support within a cone around upward.
+# Left and right hands are jug-like holds.
+# The foot uses a friction constraint instead.
 var hold_directions := [
 	PackedFloat64Array([0.0, 1.0, 0.0]),
 	PackedFloat64Array([0.0, 1.0, 0.0]),
-	PackedFloat64Array([0.0, 1.0, 0.0])
+	PackedFloat64Array([0.0, 0.0, 0.0])
 ]
+
+# Surface normals for friction-limited holds.
+# Zero vectors mean that the contact does not use friction constraints.
+var hold_surface_normals := [
+	PackedFloat64Array([0.0, 0.0, 0.0]),
+	PackedFloat64Array([0.0, 0.0, 0.0]),
+	PackedFloat64Array([0.0, 0.0, 1.0])
+]
+
+# Friction coefficient for each contact.
+# The hands ignore this value; the foot uses 0.8.
+var friction_coefficients := [0.0, 0.0, 0.8]
 
 var limb_forces: Array = []
 var leftover_force := PackedFloat64Array([0.0, 0.0, 0.0])
@@ -66,7 +80,9 @@ func _update_solver() -> void:
 		0.0,
 		hold_directions,
 		hold_max_strengths,
-		60.0
+		60.0,
+		hold_surface_normals,
+		friction_coefficients
 	)
 
 	limb_forces = result["limb_forces"]
@@ -250,7 +266,11 @@ func _draw_climber(side_view: bool) -> void:
 
 
 func _draw_holds(side_view: bool) -> void:
-	var names := ["LEFT HAND", "RIGHT HAND", "FOOT"]
+	var names := [
+		"LEFT HAND (JUG)",
+		"RIGHT HAND (JUG)",
+		"FOOT (FRICTION)"
+	]
 
 	for i in range(holds.size()):
 		var position := _screen(holds[i], side_view)

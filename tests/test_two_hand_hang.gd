@@ -16,6 +16,7 @@ func _init() -> void:
 	test_three_point_support()
 	test_hold_direction_cone()
 	test_hold_strength_limit()
+	test_friction_cone()
 	print("Two-hand hang failures: ", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -345,3 +346,67 @@ func test_hold_strength_limit() -> void:
 		-300.0,
 		0.1
 	)
+
+
+func test_friction_cone() -> void:
+	var centre := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# Put the hold at the centre of mass so it creates no torque.
+	var holds: Array = [
+		PackedFloat64Array([0.0, 0.0, 0.0])
+	]
+
+	# Request a force with a large sideways component.
+	var wanted_force := PackedFloat64Array([
+		500.0,
+		600.0,
+		0.0
+	])
+
+	var wanted_torque := PackedFloat64Array([0.0, 0.0, 0.0])
+
+	# The hold surface normal points upward.
+	var surface_normals: Array = [
+		PackedFloat64Array([0.0, 1.0, 0.0])
+	]
+
+	# Friction coefficient: sideways force <= 0.5 * normal force.
+	var friction_coefficients: Array = [0.5]
+
+	var result := ForceSolver.solve(
+		holds,
+		centre,
+		wanted_force,
+		wanted_torque,
+		2000,
+		0.0,
+		[],
+		[],
+		60.0,
+		surface_normals,
+		friction_coefficients
+	)
+
+	var forces: Array = result["limb_forces"]
+	var force: PackedFloat64Array = forces[0]
+
+	var normal_force := force[1]
+	var sideways_force := sqrt(
+		force[0] * force[0] +
+		force[2] * force[2]
+	)
+
+	if normal_force >= -0.0001:
+		print("PASS: Friction hold does not pull against its surface normal")
+	else:
+		failures += 1
+		printerr("FAIL: Friction hold pulls against its surface normal")
+
+	if sideways_force <= 0.5 * maxf(normal_force, 0.0) + 0.1:
+		print("PASS: Sideways force stays within the friction limit")
+	else:
+		failures += 1
+		printerr(
+			"FAIL: Sideways force exceeds friction limit. Sideways: %f, allowed: %f"
+			% [sideways_force, 0.5 * maxf(normal_force, 0.0)]
+		)
